@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'pages/dashboard_page.dart';
 import 'theme/app_theme.dart';
 
 /// One entry in the navigation (sidebar or bottom bar).
@@ -43,6 +44,18 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Picks the page for a navigation index. Pages that are built
+  /// for real are listed here; the rest are still placeholders.
+  Widget _buildPage(int index, {VoidCallback? onSettingsPressed}) {
+    if (index == 0) {
+      return DashboardPage(onSettingsPressed: onSettingsPressed);
+    }
+    return PlaceholderPage(
+      item: navItems[index],
+      onSettingsPressed: onSettingsPressed,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.sizeOf(context).width >= wideBreakpoint;
@@ -67,7 +80,7 @@ class _AppShellState extends State<AppShell> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: PlaceholderPage(item: navItems[_index])),
+            Expanded(child: _buildPage(_index)),
           ],
         ),
       );
@@ -77,10 +90,7 @@ class _AppShellState extends State<AppShell> {
     final mobileIndex = _index > 4 ? 0 : _index;
 
     return Scaffold(
-      body: PlaceholderPage(
-        item: navItems[mobileIndex],
-        onSettingsPressed: _openSettings,
-      ),
+      body: _buildPage(mobileIndex, onSettingsPressed: _openSettings),
       bottomNavigationBar: NavigationBar(
         backgroundColor: AppColors.surface,
         selectedIndex: mobileIndex,

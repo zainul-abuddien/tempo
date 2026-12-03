@@ -1,0 +1,317 @@
+import 'package:material_ui/material_ui.dart';
+import '../models/activity.dart';
+import '../theme/app_theme.dart';
+
+const _weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+const _months = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key, this.onSettingsPressed});
+
+  /// Only given on phones, where Settings is opened from the top bar.
+  final VoidCallback? onSettingsPressed;
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  // A copy of the sample data, so tapping can change it.
+  final List<Activity> _activities = List.of(sampleToday);
+
+  void _toggle(int index) {
+    final activity = _activities[index];
+    setState(() {
+      _activities[index] = activity.copyWith(
+        status: activity.status == ActivityStatus.completed
+            ? ActivityStatus.pending
+            : ActivityStatus.completed,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final nowMinutes = now.hour * 60 + now.minute;
+    final dateText =
+        '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}';
+
+    final total = _activities.length;
+    final done = _activities
+        .where((a) => a.status == ActivityStatus.completed)
+        .length;
+    final progress = total == 0 ? 0.0 : done / total;
+
+    // The first unfinished activity that has not ended yet.
+    Activity? upNext;
+    for (final activity in _activities) {
+      if (activity.status == ActivityStatus.pending &&
+          activity.endMinutes > nowMinutes) {
+        upNext = activity;
+        break;
+      }
+    }
+
+    final textTheme = Theme.of(context).textTheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Dashboard'),
+        actions: [
+          if (widget.onSettingsPressed != null)
+            IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: widget.onSettingsPressed,
+            ),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+            children: [
+              Text(
+                dateText,
+                style: textTheme.bodyLarge?.copyWith(
+                  color: AppColors.textMuted,
+                ),
+              ),
+              const SizedBox(height: 16),
+              _ProgressCard(progress: progress, done: done, total: total),
+              const SizedBox(height: 12),
+              _UpNextCard(activity: upNext),
+              const SizedBox(height: 24),
+              Text("Today's timetable", style: textTheme.titleLarge),
+              const SizedBox(height: 12),
+              for (var i = 0; i < _activities.length; i++) ...[
+                _ActivityTile(
+                  activity: _activities[i],
+                  onToggle: () => _toggle(i),
+                ),
+                const SizedBox(height: 10),
+              ],
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Quick add is coming soon.')),
+          );
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('Add activity'),
+      ),
+    );
+  }
+}
+
+class _ProgressCard extends StatelessWidget {
+  const _ProgressCard({
+    required this.progress,
+    required this.done,
+    required this.total,
+  });
+
+  final double progress;
+  final int done;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "Today's progress",
+              style: textTheme.titleMedium?.copyWith(
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${(progress * 100).round()}%',
+              style: textTheme.displaySmall?.copyWith(
+                color: AppColors.primarySoft,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: progress,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(8),
+              backgroundColor: AppColors.surfaceHigh,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '$done of $total activities completed',
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UpNextCard extends StatelessWidget {
+  const _UpNextCard({required this.activity});
+
+  final Activity? activity;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final a = activity;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: a == null
+            ? Row(
+                children: [
+                  const Icon(Icons.check_circle, color: AppColors.success),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Nothing left for today.',
+                      style: textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: a.category.color,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Up next',
+                          style: textTheme.labelLarge?.copyWith(
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(a.title, style: textTheme.titleLarge),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${formatMinutes(a.startMinutes)} - ${formatMinutes(a.endMinutes)}',
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _ActivityTile extends StatelessWidget {
+  const _ActivityTile({required this.activity, required this.onToggle});
+
+  final Activity activity;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final isDone = activity.status == ActivityStatus.completed;
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            Container(width: 6, color: activity.category.color),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      activity.title,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: isDone
+                            ? AppColors.textMuted
+                            : AppColors.textPrimary,
+                        decoration: isDone ? TextDecoration.lineThrough : null,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: isDone ? 'Mark as not done' : 'Mark as done',
+              icon: Icon(
+                isDone ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: isDone ? AppColors.success : AppColors.textMuted,
+              ),
+              onPressed: onToggle,
+            ),
+            const SizedBox(width: 4),
+          ],
+        ),
+      ),
+    );
+  }
+}
