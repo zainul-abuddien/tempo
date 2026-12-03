@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'pages/dashboard_page.dart';
+import 'pages/schedule_page.dart';
 import 'theme/app_theme.dart';
 
 /// One entry in the navigation (sidebar or bottom bar).
@@ -49,6 +50,9 @@ class _AppShellState extends State<AppShell> {
   Widget _buildPage(int index, {VoidCallback? onSettingsPressed}) {
     if (index == 0) {
       return DashboardPage(onSettingsPressed: onSettingsPressed);
+    }
+        if (index == 1) {
+      return SchedulePage(onSettingsPressed: onSettingsPressed);
     }
     return PlaceholderPage(
       item: navItems[index],
