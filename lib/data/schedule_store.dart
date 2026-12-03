@@ -1,3 +1,4 @@
+
 import 'package:flutter/foundation.dart';
 import '../models/activity.dart';
 
@@ -117,6 +118,70 @@ class ScheduleStore extends ChangeNotifier {
     final list = [...?_weekly[weekday]];
     list.sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
     return list;
+  }
+
+  /// Adds an activity to a weekday.
+  void add(int weekday, Activity activity) {
+    _weekly.putIfAbsent(weekday, () => []).add(activity);
+    notifyListeners();
+  }
+
+  /// Replaces the activity that has the same id.
+  void update(int weekday, Activity activity) {
+    final list = _weekly[weekday];
+    if (list == null) return;
+
+    final i = list.indexWhere((a) => a.id == activity.id);
+    if (i == -1) return;
+
+    list[i] = activity;
+    notifyListeners();
+  }
+
+  /// Removes the activity with this id from a weekday.
+  void remove(int weekday, String id) {
+    _weekly[weekday]?.removeWhere((a) => a.id == id);
+    notifyListeners();
+  }
+
+  // One-time activities, keyed by date text like "2026-12-03".
+  final Map<String, List<Activity>> _oneTime = {};
+
+  // Done/not done for one activity on one date.
+  // Key format: "2026-12-03|activity-id".
+  final Map<String, ActivityStatus> _statuses = {};
+
+  static String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Everything happening on one date:
+  /// weekly schedule + one-time activities, sorted by start time,
+  /// with each activity's completion status.
+  List<Activity> forDate(DateTime date) {
+    final key = _dateKey(date);
+    final list = [...forWeekday(date.weekday), ...?_oneTime[key]];
+
+    list.sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+
+    return [
+      for (final a in list)
+        a.copyWith(
+          status: _statuses['$key|${a.id}'] ?? ActivityStatus.pending,
+        ),
+    ];
+  }
+
+  /// Adds an activity for one date only.
+  /// The weekly schedule is not changed.
+  void addOneTime(DateTime date, Activity activity) {
+    _oneTime.putIfAbsent(_dateKey(date), () => []).add(activity);
+    notifyListeners();
+  }
+
+  /// Marks an activity done (or not done) on one date only.
+  void setStatus(DateTime date, String activityId, ActivityStatus status) {
+    _statuses['${_dateKey(date)}|$activityId'] = status;
+    notifyListeners();
   }
 }
 

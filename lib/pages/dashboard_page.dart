@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import '../data/schedule_store.dart';
 import '../models/activity.dart';
 import '../theme/app_theme.dart';
+import '../widgets/activity_editor_dialog.dart';
 
 const _weekdays = [
   'Monday',
@@ -38,45 +40,32 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  // A copy of the sample data, so tapping can change it.
-  final List<Activity> _activities = List.of(sampleToday);
+  void _toggle(DateTime date, Activity activity) {
+    scheduleStore.setStatus(
+      date,
+      activity.id,
+      activity.status == ActivityStatus.completed
+          ? ActivityStatus.pending
+          : ActivityStatus.completed,
+    );
+  }
 
-  void _toggle(int index) {
-    final activity = _activities[index];
-    setState(() {
-      _activities[index] = activity.copyWith(
-        status: activity.status == ActivityStatus.completed
-            ? ActivityStatus.pending
-            : ActivityStatus.completed,
-      );
-    });
+  /// Adds an activity for today only (not the repeating weekly schedule).
+  Future<void> _quickAdd() async {
+    final result = await showDialog<Activity>(
+      context: context,
+      builder: (_) => const ActivityEditorDialog(),
+    );
+    if (result == null) return;
+    scheduleStore.addOneTime(DateTime.now(), result);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Added for today only.')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-    final dateText =
-        '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}';
-
-    final total = _activities.length;
-    final done = _activities
-        .where((a) => a.status == ActivityStatus.completed)
-        .length;
-    final progress = total == 0 ? 0.0 : done / total;
-
-    // The first unfinished activity that has not ended yet.
-    Activity? upNext;
-    for (final activity in _activities) {
-      if (activity.status == ActivityStatus.pending &&
-          activity.endMinutes > nowMinutes) {
-        upNext = activity;
-        break;
-      }
-    }
-
-    final textTheme = Theme.of(context).textTheme;
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Dashboard'),
@@ -89,44 +78,79 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-            children: [
-              Text(
-                dateText,
-                style: textTheme.bodyLarge?.copyWith(
-                  color: AppColors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _ProgressCard(progress: progress, done: done, total: total),
-              const SizedBox(height: 12),
-              _UpNextCard(activity: upNext),
-              const SizedBox(height: 24),
-              Text("Today's timetable", style: textTheme.titleLarge),
-              const SizedBox(height: 12),
-              for (var i = 0; i < _activities.length; i++) ...[
-                _ActivityTile(
-                  activity: _activities[i],
-                  onToggle: () => _toggle(i),
-                ),
-                const SizedBox(height: 10),
-              ],
-            ],
-          ),
-        ),
+      body: ListenableBuilder(
+        listenable: scheduleStore,
+        builder: (context, _) => _buildBody(context),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Quick add is coming soon.')),
-          );
-        },
+        onPressed: _quickAdd,
         icon: const Icon(Icons.add),
         label: const Text('Add activity'),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    final now = DateTime.now();
+    final nowMinutes = now.hour * 60 + now.minute;
+    final dateText =
+        '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}';
+
+    final activities = scheduleStore.forDate(now);
+    final total = activities.length;
+    final done = activities
+        .where((a) => a.status == ActivityStatus.completed)
+        .length;
+    final progress = total == 0 ? 0.0 : done / total;
+
+    // The first unfinished activity that has not ended yet.
+    Activity? upNext;
+    for (final activity in activities) {
+      if (activity.status == ActivityStatus.pending &&
+          activity.endMinutes > nowMinutes) {
+        upNext = activity;
+        break;
+      }
+    }
+
+    final textTheme = Theme.of(context).textTheme;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          children: [
+            Text(
+              dateText,
+              style: textTheme.bodyLarge?.copyWith(color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 16),
+            _ProgressCard(progress: progress, done: done, total: total),
+            const SizedBox(height: 12),
+            _UpNextCard(activity: upNext),
+            const SizedBox(height: 24),
+            Text("Today's timetable", style: textTheme.titleLarge),
+            const SizedBox(height: 12),
+            if (activities.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 32),
+                child: Center(
+                  child: Text(
+                    'Nothing scheduled for today.',
+                    style: TextStyle(color: AppColors.textMuted),
+                  ),
+                ),
+              ),
+            for (final activity in activities) ...[
+              _ActivityTile(
+                activity: activity,
+                onToggle: () => _toggle(now, activity),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/schedule_store.dart';
 import '../models/activity.dart';
 import '../theme/app_theme.dart';
+import '../widgets/activity_editor_dialog.dart';
 
 const _shortDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _fullDays = [
@@ -27,6 +28,45 @@ class SchedulePage extends StatefulWidget {
 class _SchedulePageState extends State<SchedulePage> {
   // Starts on today's weekday (Monday = 1 ... Sunday = 7).
   int _weekday = DateTime.now().weekday;
+
+  Future<void> _addActivity() async {
+    final result = await showDialog<Activity>(
+      context: context,
+      builder: (_) => const ActivityEditorDialog(),
+    );
+    if (result != null) scheduleStore.add(_weekday, result);
+  }
+
+  Future<void> _editActivity(Activity activity) async {
+    final result = await showDialog<Activity>(
+      context: context,
+      builder: (_) => ActivityEditorDialog(existing: activity),
+    );
+    if (result != null) scheduleStore.update(_weekday, result);
+  }
+
+  Future<void> _deleteActivity(Activity activity) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete activity?'),
+        content: Text(
+          '"${activity.title}" will be removed from ${_fullDays[_weekday - 1]}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) scheduleStore.remove(_weekday, activity.id);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,10 +117,12 @@ class _SchedulePageState extends State<SchedulePage> {
                     final items = scheduleStore.forWeekday(_weekday);
 
                     return ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                       children: [
-                        Text(_fullDays[_weekday - 1],
-                            style: textTheme.titleLarge),
+                        Text(
+                          _fullDays[_weekday - 1],
+                          style: textTheme.titleLarge,
+                        ),
                         const SizedBox(height: 4),
                         Text(
                           items.length == 1
@@ -102,7 +144,11 @@ class _SchedulePageState extends State<SchedulePage> {
                             ),
                           ),
                         for (final activity in items) ...[
-                          _ScheduleTile(activity: activity),
+                          _ScheduleTile(
+                            activity: activity,
+                            onEdit: () => _editActivity(activity),
+                            onDelete: () => _deleteActivity(activity),
+                          ),
                           const SizedBox(height: 10),
                         ],
                       ],
@@ -114,14 +160,25 @@ class _SchedulePageState extends State<SchedulePage> {
           ),
         ),
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addActivity,
+        icon: const Icon(Icons.add),
+        label: const Text('Add activity'),
+      ),
     );
   }
 }
 
 class _ScheduleTile extends StatelessWidget {
-  const _ScheduleTile({required this.activity});
+  const _ScheduleTile({
+    required this.activity,
+    required this.onEdit,
+    required this.onDelete,
+  });
 
   final Activity activity;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -129,32 +186,42 @@ class _ScheduleTile extends StatelessWidget {
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          children: [
-            Container(width: 6, color: activity.category.color),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(activity.title, style: textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: AppColors.textMuted,
+      child: InkWell(
+        onTap: onEdit,
+        child: IntrinsicHeight(
+          child: Row(
+            children: [
+              Container(width: 6, color: activity.category.color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(activity.title, style: textTheme.titleMedium),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.textMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+              IconButton(
+                tooltip: 'Delete',
+                icon: const Icon(Icons.delete_outline),
+                color: AppColors.textMuted,
+                onPressed: onDelete,
+              ),
+              const SizedBox(width: 4),
+            ],
+          ),
         ),
       ),
     );
