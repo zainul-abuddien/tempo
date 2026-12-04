@@ -5,7 +5,7 @@ import '../models/activity.dart';
 /// Holds the weekly timetable: one list of activities per weekday.
 /// Weekdays use Dart's numbers: Monday = 1 ... Sunday = 7.
 class ScheduleStore extends ChangeNotifier {
-  // TEMPORARY sample data. Later this is loaded from the saved schedule.
+  // TEMPORARY sample data. Later this is loaded from saved storage.
   final Map<int, List<Activity>> _weekly = {
     DateTime.monday: [
       const Activity(
@@ -113,6 +113,23 @@ class ScheduleStore extends ChangeNotifier {
     DateTime.sunday: [],
   };
 
+  // One-time activities, keyed by date text like "2026-12-03".
+  final Map<String, List<Activity>> _oneTime = {};
+
+  // Completion status for one activity on one date.
+  // Key format: "2026-12-03|activity-id".
+  final Map<String, ActivityStatus> _statuses = {};
+
+  // Weekly activities hidden on one date.
+  final Set<String> _hidden = {};
+
+  // Weekly activities edited for one date only.
+  final Map<String, Activity> _edited = {};
+
+  /// Converts a date into YYYY-MM-DD format.
+  static String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
   /// The activities for one weekday, sorted by start time.
   List<Activity> forWeekday(int weekday) {
     final list = [...?_weekly[weekday]];
@@ -144,22 +161,20 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // One-time activities, keyed by date text like "2026-12-03".
-  final Map<String, List<Activity>> _oneTime = {};
-
-  // Done/not done for one activity on one date.
-  // Key format: "2026-12-03|activity-id".
-  final Map<String, ActivityStatus> _statuses = {};
-
-  static String _dateKey(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
   /// Everything happening on one date:
-  /// weekly schedule + one-time activities, sorted by start time,
-  /// with each activity's completion status.
+  /// weekly schedule minus hidden activities,
+  /// edited weekly activities, and one-time activities.
+  /// Results are sorted by start time and include completion status.
   List<Activity> forDate(DateTime date) {
     final key = _dateKey(date);
-    final list = [...forWeekday(date.weekday), ...?_oneTime[key]];
+
+    final weekly = [
+      for (final a in forWeekday(date.weekday))
+        if (!_hidden.contains('$key|${a.id}'))
+          _edited['$key|${a.id}'] ?? a,
+    ];
+
+    final list = [...weekly, ...?_oneTime[key]];
 
     list.sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
 
@@ -178,14 +193,14 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Marks an activity done (or not done) on one date only.
+  /// Marks an activity done or pending on one date only.
   void setStatus(DateTime date, String activityId, ActivityStatus status) {
     _statuses['${_dateKey(date)}|$activityId'] = status;
     notifyListeners();
   }
 
   /// Copies one weekday's activities onto other weekdays.
-  /// If [replace] is true, each target day is cleared first.
+  /// If replace is true, each target day is cleared first.
   void copyDay({
     required int from,
     required List<int> to,
@@ -198,10 +213,11 @@ class ScheduleStore extends ChangeNotifier {
 
       final target = _weekly.putIfAbsent(day, () => []);
 
-      if (replace) target.clear();
+      if (replace) {
+        target.clear();
+      }
 
       for (final a in source) {
-        // Each copy gets its own id.
         target.add(
           Activity(
             id: '${a.id}-to-$day-${DateTime.now().microsecondsSinceEpoch}',
@@ -213,6 +229,57 @@ class ScheduleStore extends ChangeNotifier {
         );
       }
     }
+
+    notifyListeners();
+  }
+
+  /// Changes an activity for one date only.
+  /// One-time activities are changed directly.
+  /// Weekly activities get an edited copy for that date.
+  void editForDate(DateTime date, Activity updated) {
+    final key = _dateKey(date);
+    final list = _oneTime[key];
+
+    final i = list?.indexWhere((a) => a.id == updated.id) ?? -1;
+
+    if (list != null && i != -1) {
+      list[i] = updated;
+    } else {
+      _edited['$key|${updated.id}'] = updated;
+    }
+
+    notifyListeners();
+  }
+
+  /// Removes an activity for one date only.
+  void removeForDate(DateTime date, String id) {
+    final key = _dateKey(date);
+    final list = _oneTime[key];
+
+    if (list != null && list.any((a) => a.id == id)) {
+      list.removeWhere((a) => a.id == id);
+    } else {
+      _hidden.add('$key|$id');
+    }
+
+    notifyListeners();
+  }
+
+  /// True if this date has weekly activities that were changed or removed.
+  bool hasOverrides(DateTime date) {
+    final prefix = '${_dateKey(date)}|';
+
+    return _hidden.any((k) => k.startsWith(prefix)) ||
+        _edited.keys.any((k) => k.startsWith(prefix));
+  }
+
+  /// Brings back the weekly schedule for one date.
+  /// One-time activities stay.
+  void resetDate(DateTime date) {
+    final prefix = '${_dateKey(date)}|';
+
+    _hidden.removeWhere((k) => k.startsWith(prefix));
+    _edited.removeWhere((k, _) => k.startsWith(prefix));
 
     notifyListeners();
   }

@@ -52,6 +52,14 @@ class _CalendarPageState extends State<CalendarPage> {
   // The date the person tapped (starts on today).
   DateTime _selected = _dateOnly(DateTime.now());
 
+  String _dateText(DateTime date) => '${date.day} ${_months[date.month - 1]}';
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text)),
+    );
+  }
+
   void _changeMonth(int delta) {
     setState(() {
       _month = DateTime(_month.year, _month.month + delta);
@@ -76,11 +84,49 @@ class _CalendarPageState extends State<CalendarPage> {
     if (result == null) return;
     scheduleStore.addOneTime(date, result);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Added for ${date.day} ${_months[date.month - 1]} only.'),
+    _showMessage('Added for ${_dateText(date)} only.');
+  }
+
+  /// Changes an activity for the selected date only.
+  Future<void> _editActivity(Activity activity) async {
+    final date = _selected;
+    final result = await showDialog<Activity>(
+      context: context,
+      builder: (_) => ActivityEditorDialog(existing: activity),
+    );
+    if (result == null) return;
+    scheduleStore.editForDate(date, result);
+    if (!mounted) return;
+    _showMessage('Changed for ${_dateText(date)} only.');
+  }
+
+  /// Removes an activity from the selected date only.
+  Future<void> _deleteActivity(Activity activity) async {
+    final date = _selected;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove for this date?'),
+        content: Text(
+          '"${activity.title}" will be removed on ${_dateText(date)} only. '
+          'Other days are not affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
       ),
     );
+    if (confirmed != true) return;
+    scheduleStore.removeForDate(date, activity.id);
+    if (!mounted) return;
+    _showMessage('Removed for ${_dateText(date)} only.');
   }
 
   @override
@@ -152,7 +198,7 @@ class _CalendarPageState extends State<CalendarPage> {
                   _buildGrid(),
                   const SizedBox(height: 24),
                   Text(
-                    '${_fullWeekdays[_selected.weekday - 1]}, ${_selected.day} ${_months[_selected.month - 1]}',
+                    '${_fullWeekdays[_selected.weekday - 1]}, ${_dateText(_selected)}',
                     style: textTheme.titleLarge,
                   ),
                   const SizedBox(height: 4),
@@ -164,6 +210,20 @@ class _CalendarPageState extends State<CalendarPage> {
                       color: AppColors.textMuted,
                     ),
                   ),
+                  if (scheduleStore.hasOverrides(_selected))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.restart_alt),
+                        label: const Text('Reset to the weekly schedule'),
+                        onPressed: () {
+                          scheduleStore.resetDate(_selected);
+                          _showMessage(
+                            'Weekly schedule restored for ${_dateText(_selected)}.',
+                          );
+                        },
+                      ),
+                    ),
                   const SizedBox(height: 16),
                   if (activities.isEmpty)
                     const Padding(
@@ -176,7 +236,11 @@ class _CalendarPageState extends State<CalendarPage> {
                       ),
                     ),
                   for (final activity in activities) ...[
-                    _CalendarTile(activity: activity),
+                    _CalendarTile(
+                      activity: activity,
+                      onEdit: () => _editActivity(activity),
+                      onDelete: () => _deleteActivity(activity),
+                    ),
                     const SizedBox(height: 10),
                   ],
                 ],
@@ -288,9 +352,15 @@ class _CalendarPageState extends State<CalendarPage> {
 }
 
 class _CalendarTile extends StatelessWidget {
-  const _CalendarTile({required this.activity});
+  const _CalendarTile({
+    required this.activity,
+    required this.onEdit,
+    required this.onDelete,
+  });
 
   final Activity activity;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -299,45 +369,53 @@ class _CalendarTile extends StatelessWidget {
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          children: [
-            Container(width: 6, color: activity.category.color),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      activity.title,
-                      style: textTheme.titleMedium?.copyWith(
-                        color: isDone
-                            ? AppColors.textMuted
-                            : AppColors.textPrimary,
-                        decoration: isDone ? TextDecoration.lineThrough : null,
+      child: InkWell(
+        onTap: onEdit,
+        child: IntrinsicHeight(
+          child: Row(
+            children: [
+              Container(width: 6, color: activity.category.color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        activity.title,
+                        style: textTheme.titleMedium?.copyWith(
+                          color: isDone
+                              ? AppColors.textMuted
+                              : AppColors.textPrimary,
+                          decoration:
+                              isDone ? TextDecoration.lineThrough : null,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: AppColors.textMuted,
+                      const SizedBox(height: 4),
+                      Text(
+                        '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.textMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (isDone)
-              const Padding(
-                padding: EdgeInsets.only(right: 16),
-                child: Icon(Icons.check_circle, color: AppColors.success),
+              if (isDone)
+                const Icon(Icons.check_circle, color: AppColors.success),
+              IconButton(
+                tooltip: 'Remove for this date',
+                icon: const Icon(Icons.delete_outline),
+                color: AppColors.textMuted,
+                onPressed: onDelete,
               ),
-          ],
+              const SizedBox(width: 4),
+            ],
+          ),
         ),
       ),
     );
