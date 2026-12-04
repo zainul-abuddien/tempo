@@ -1,3 +1,4 @@
+
 import 'package:material_ui/material_ui.dart';
 
 /// Categories give each activity a label and a colour.
@@ -12,7 +13,12 @@ enum ActivityCategory {
   final Color color;
 }
 
-enum ActivityStatus { pending, completed, missed }
+/// Status of an activity.
+enum ActivityStatus {
+  pending,
+  completed,
+  missed,
+}
 
 class Activity {
   const Activity({
@@ -28,19 +34,56 @@ class Activity {
   final String title;
   final ActivityCategory category;
 
-  /// Minutes since midnight, e.g. 5:30 PM = 17 * 60 + 30 = 1050.
+  /// Minutes since midnight, e.g. 5:30 PM = 1050.
   final int startMinutes;
   final int endMinutes;
+
   final ActivityStatus status;
 
-  Activity copyWith({ActivityStatus? status}) {
+  /// Creates a modified copy of this activity.
+  Activity copyWith({
+    String? id,
+    String? title,
+    ActivityCategory? category,
+    int? startMinutes,
+    int? endMinutes,
+    ActivityStatus? status,
+  }) {
     return Activity(
-      id: id,
-      title: title,
-      category: category,
-      startMinutes: startMinutes,
-      endMinutes: endMinutes,
+      id: id ?? this.id,
+      title: title ?? this.title,
+      category: category ?? this.category,
+      startMinutes: startMinutes ?? this.startMinutes,
+      endMinutes: endMinutes ?? this.endMinutes,
       status: status ?? this.status,
+    );
+  }
+
+  /// Turns this activity into simple data that can be saved as text.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'category': category.name,
+        'start': startMinutes,
+        'end': endMinutes,
+        'status': status.name,
+      };
+
+  /// Rebuilds an activity from saved data.
+  factory Activity.fromJson(Map<String, dynamic> json) {
+    return Activity(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      category: ActivityCategory.values.firstWhere(
+        (c) => c.name == json['category'],
+        orElse: () => ActivityCategory.general,
+      ),
+      startMinutes: json['start'] as int,
+      endMinutes: json['end'] as int,
+      status: ActivityStatus.values.firstWhere(
+        (s) => s.name == json['status'],
+        orElse: () => ActivityStatus.pending,
+      ),
     );
   }
 }
@@ -51,6 +94,7 @@ String formatMinutes(int minutes) {
   final minute = minutes % 60;
   final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
   final suffix = hour24 < 12 ? 'AM' : 'PM';
+
   return '$hour12:${minute.toString().padLeft(2, '0')} $suffix';
 }
 

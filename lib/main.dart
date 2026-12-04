@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'app_shell.dart';
+import 'data/schedule_store.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Load the saved timetable before the first screen is drawn.
+  await scheduleStore.load();
   runApp(const TempoApp());
 }
 

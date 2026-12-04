@@ -1,11 +1,15 @@
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/activity.dart';
 
 /// Holds the weekly timetable: one list of activities per weekday.
 /// Weekdays use Dart's numbers: Monday = 1 ... Sunday = 7.
 class ScheduleStore extends ChangeNotifier {
-  // TEMPORARY sample data. Later this is loaded from saved storage.
+  // TEMPORARY sample data for the first run.
   final Map<int, List<Activity>> _weekly = {
     DateTime.monday: [
       const Activity(
@@ -113,24 +117,26 @@ class ScheduleStore extends ChangeNotifier {
     DateTime.sunday: [],
   };
 
-  // One-time activities, keyed by date text like "2026-12-03".
+  // One-time activities, keyed by date: YYYY-MM-DD.
   final Map<String, List<Activity>> _oneTime = {};
 
-  // Completion status for one activity on one date.
-  // Key format: "2026-12-03|activity-id".
+  // Completion status for an activity on a particular date.
   final Map<String, ActivityStatus> _statuses = {};
 
-  // Weekly activities hidden on one date.
+  // Weekly activities hidden on a particular date.
   final Set<String> _hidden = {};
 
-  // Weekly activities edited for one date only.
+  // Weekly activities edited on a particular date.
   final Map<String, Activity> _edited = {};
 
-  /// Converts a date into YYYY-MM-DD format.
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  /// The activities for one weekday, sorted by start time.
+  // --------------------------------------------------
+  // WEEKLY SCHEDULE
+  // --------------------------------------------------
+
+  /// Returns activities for one weekday, sorted by start time.
   List<Activity> forWeekday(int weekday) {
     final list = [...?_weekly[weekday]];
     list.sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
@@ -143,7 +149,7 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Replaces the activity that has the same id.
+  /// Updates an existing weekly activity.
   void update(int weekday, Activity activity) {
     final list = _weekly[weekday];
     if (list == null) return;
@@ -155,16 +161,17 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Removes the activity with this id from a weekday.
+  /// Removes an activity from a weekday.
   void remove(int weekday, String id) {
     _weekly[weekday]?.removeWhere((a) => a.id == id);
     notifyListeners();
   }
 
-  /// Everything happening on one date:
-  /// weekly schedule minus hidden activities,
-  /// edited weekly activities, and one-time activities.
-  /// Results are sorted by start time and include completion status.
+  // --------------------------------------------------
+  // DATE-BASED SCHEDULE
+  // --------------------------------------------------
+
+  /// Returns everything happening on a particular date.
   List<Activity> forDate(DateTime date) {
     final key = _dateKey(date);
 
@@ -186,21 +193,75 @@ class ScheduleStore extends ChangeNotifier {
     ];
   }
 
-  /// Adds an activity for one date only.
-  /// The weekly schedule is not changed.
+  /// Adds an activity to one date only.
   void addOneTime(DateTime date, Activity activity) {
     _oneTime.putIfAbsent(_dateKey(date), () => []).add(activity);
     notifyListeners();
   }
 
-  /// Marks an activity done or pending on one date only.
-  void setStatus(DateTime date, String activityId, ActivityStatus status) {
+  /// Changes an activity's status for one date.
+  void setStatus(
+    DateTime date,
+    String activityId,
+    ActivityStatus status,
+  ) {
     _statuses['${_dateKey(date)}|$activityId'] = status;
     notifyListeners();
   }
 
-  /// Copies one weekday's activities onto other weekdays.
-  /// If replace is true, each target day is cleared first.
+  /// Edits an activity for one date only.
+  void editForDate(DateTime date, Activity updated) {
+    final key = _dateKey(date);
+    final list = _oneTime[key];
+
+    final i = list?.indexWhere((a) => a.id == updated.id) ?? -1;
+
+    if (list != null && i != -1) {
+      list[i] = updated;
+    } else {
+      _edited['$key|${updated.id}'] = updated;
+    }
+
+    notifyListeners();
+  }
+
+  /// Removes an activity from one date only.
+  void removeForDate(DateTime date, String id) {
+    final key = _dateKey(date);
+    final list = _oneTime[key];
+
+    if (list != null && list.any((a) => a.id == id)) {
+      list.removeWhere((a) => a.id == id);
+    } else {
+      _hidden.add('$key|$id');
+    }
+
+    notifyListeners();
+  }
+
+  /// Checks whether a date has changes to its weekly schedule.
+  bool hasOverrides(DateTime date) {
+    final prefix = '${_dateKey(date)}|';
+
+    return _hidden.any((k) => k.startsWith(prefix)) ||
+        _edited.keys.any((k) => k.startsWith(prefix));
+  }
+
+  /// Restores the original weekly schedule for a date.
+  void resetDate(DateTime date) {
+    final prefix = '${_dateKey(date)}|';
+
+    _hidden.removeWhere((k) => k.startsWith(prefix));
+    _edited.removeWhere((k, _) => k.startsWith(prefix));
+
+    notifyListeners();
+  }
+
+  // --------------------------------------------------
+  // COPY WEEKDAY
+  // --------------------------------------------------
+
+  /// Copies activities from one weekday to other weekdays.
   void copyDay({
     required int from,
     required List<int> to,
@@ -233,55 +294,119 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Changes an activity for one date only.
-  /// One-time activities are changed directly.
-  /// Weekly activities get an edited copy for that date.
-  void editForDate(DateTime date, Activity updated) {
-    final key = _dateKey(date);
-    final list = _oneTime[key];
+  // --------------------------------------------------
+  // PERMANENT LOCAL STORAGE
+  // --------------------------------------------------
 
-    final i = list?.indexWhere((a) => a.id == updated.id) ?? -1;
+  static const _storageKey = 'tempo_data_v1';
 
-    if (list != null && i != -1) {
-      list[i] = updated;
-    } else {
-      _edited['$key|${updated.id}'] = updated;
+  /// Automatically saves data whenever the store changes.
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _save();
+  }
+
+  /// Converts the complete schedule into JSON data.
+  Map<String, dynamic> _toJson() => {
+        'weekly': {
+          for (final e in _weekly.entries)
+            '${e.key}': [
+              for (final a in e.value) a.toJson(),
+            ],
+        },
+        'oneTime': {
+          for (final e in _oneTime.entries)
+            e.key: [
+              for (final a in e.value) a.toJson(),
+            ],
+        },
+        'statuses': {
+          for (final e in _statuses.entries) e.key: e.value.name,
+        },
+        'hidden': _hidden.toList(),
+        'edited': {
+          for (final e in _edited.entries) e.key: e.value.toJson(),
+        },
+      };
+
+  /// Converts saved JSON data into Activity objects.
+  List<Activity> _activitiesFrom(Object? raw) => [
+        for (final item in (raw as List<dynamic>? ?? []))
+          Activity.fromJson(item as Map<String, dynamic>),
+      ];
+
+  /// Saves the current schedule to local storage.
+  Future<void> _save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      await prefs.setString(
+        _storageKey,
+        jsonEncode(_toJson()),
+      );
+    } catch (e) {
+      debugPrint('Could not save Tempo data: $e');
     }
-
-    notifyListeners();
   }
 
-  /// Removes an activity for one date only.
-  void removeForDate(DateTime date, String id) {
-    final key = _dateKey(date);
-    final list = _oneTime[key];
+  /// Loads the saved timetable when the application starts.
+  Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final text = prefs.getString(_storageKey);
 
-    if (list != null && list.any((a) => a.id == id)) {
-      list.removeWhere((a) => a.id == id);
-    } else {
-      _hidden.add('$key|$id');
+      // First launch: keep the temporary sample data.
+      if (text == null) return;
+
+      final data = jsonDecode(text) as Map<String, dynamic>;
+
+      _weekly.clear();
+
+      final weekly = data['weekly'] as Map<String, dynamic>? ?? {};
+
+      for (final e in weekly.entries) {
+        _weekly[int.parse(e.key)] = _activitiesFrom(e.value);
+      }
+
+      _oneTime.clear();
+
+      final oneTime = data['oneTime'] as Map<String, dynamic>? ?? {};
+
+      for (final e in oneTime.entries) {
+        _oneTime[e.key] = _activitiesFrom(e.value);
+      }
+
+      _statuses.clear();
+
+      final statuses = data['statuses'] as Map<String, dynamic>? ?? {};
+
+      for (final e in statuses.entries) {
+        _statuses[e.key] = ActivityStatus.values.byName(
+          e.value as String,
+        );
+      }
+
+      _hidden
+        ..clear()
+        ..addAll(
+          (data['hidden'] as List<dynamic>? ?? []).cast<String>(),
+        );
+
+      _edited.clear();
+
+      final edited = data['edited'] as Map<String, dynamic>? ?? {};
+
+      for (final e in edited.entries) {
+        _edited[e.key] = Activity.fromJson(
+          e.value as Map<String, dynamic>,
+        );
+      }
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Could not load saved Tempo data: $e');
     }
-
-    notifyListeners();
-  }
-
-  /// True if this date has weekly activities that were changed or removed.
-  bool hasOverrides(DateTime date) {
-    final prefix = '${_dateKey(date)}|';
-
-    return _hidden.any((k) => k.startsWith(prefix)) ||
-        _edited.keys.any((k) => k.startsWith(prefix));
-  }
-
-  /// Brings back the weekly schedule for one date.
-  /// One-time activities stay.
-  void resetDate(DateTime date) {
-    final prefix = '${_dateKey(date)}|';
-
-    _hidden.removeWhere((k) => k.startsWith(prefix));
-    _edited.removeWhere((k, _) => k.startsWith(prefix));
-
-    notifyListeners();
   }
 }
 
