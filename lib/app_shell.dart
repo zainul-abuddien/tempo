@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/schedule_page.dart';
 import 'theme/app_theme.dart';
-
+import 'pages/calendar_page.dart';
 /// One entry in the navigation (sidebar or bottom bar).
 class NavItem {
   const NavItem(this.label, this.icon, this.selectedIcon);
@@ -53,6 +53,9 @@ class _AppShellState extends State<AppShell> {
     }
         if (index == 1) {
       return SchedulePage(onSettingsPressed: onSettingsPressed);
+    }
+        if (index == 2) {
+      return CalendarPage(onSettingsPressed: onSettingsPressed);
     }
     return PlaceholderPage(
       item: navItems[index],
