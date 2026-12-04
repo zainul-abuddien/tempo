@@ -183,6 +183,39 @@ class ScheduleStore extends ChangeNotifier {
     _statuses['${_dateKey(date)}|$activityId'] = status;
     notifyListeners();
   }
+
+  /// Copies one weekday's activities onto other weekdays.
+  /// If [replace] is true, each target day is cleared first.
+  void copyDay({
+    required int from,
+    required List<int> to,
+    required bool replace,
+  }) {
+    final source = [...?_weekly[from]];
+
+    for (final day in to) {
+      if (day == from) continue;
+
+      final target = _weekly.putIfAbsent(day, () => []);
+
+      if (replace) target.clear();
+
+      for (final a in source) {
+        // Each copy gets its own id.
+        target.add(
+          Activity(
+            id: '${a.id}-to-$day-${DateTime.now().microsecondsSinceEpoch}',
+            title: a.title,
+            category: a.category,
+            startMinutes: a.startMinutes,
+            endMinutes: a.endMinutes,
+          ),
+        );
+      }
+    }
+
+    notifyListeners();
+  }
 }
 
 /// The one shared copy of the schedule used by all pages.

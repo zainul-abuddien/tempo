@@ -1,10 +1,13 @@
+
 import 'package:material_ui/material_ui.dart';
 import '../data/schedule_store.dart';
 import '../models/activity.dart';
 import '../theme/app_theme.dart';
 import '../widgets/activity_editor_dialog.dart';
+import '../widgets/copy_day_dialog.dart';
 
 const _shortDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 const _fullDays = [
   'Monday',
   'Tuesday',
@@ -29,22 +32,31 @@ class _SchedulePageState extends State<SchedulePage> {
   // Starts on today's weekday (Monday = 1 ... Sunday = 7).
   int _weekday = DateTime.now().weekday;
 
+  /// Adds a new activity.
   Future<void> _addActivity() async {
     final result = await showDialog<Activity>(
       context: context,
       builder: (_) => const ActivityEditorDialog(),
     );
-    if (result != null) scheduleStore.add(_weekday, result);
+
+    if (!mounted || result == null) return;
+
+    scheduleStore.add(_weekday, result);
   }
 
+  /// Edits an existing activity.
   Future<void> _editActivity(Activity activity) async {
     final result = await showDialog<Activity>(
       context: context,
       builder: (_) => ActivityEditorDialog(existing: activity),
     );
-    if (result != null) scheduleStore.update(_weekday, result);
+
+    if (!mounted || result == null) return;
+
+    scheduleStore.update(_weekday, result);
   }
 
+  /// Deletes an activity after confirmation.
   Future<void> _deleteActivity(Activity activity) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -65,7 +77,43 @@ class _SchedulePageState extends State<SchedulePage> {
         ],
       ),
     );
-    if (confirmed == true) scheduleStore.remove(_weekday, activity.id);
+
+    if (!mounted || confirmed != true) return;
+
+    scheduleStore.remove(_weekday, activity.id);
+  }
+
+  /// Copies one weekday's activities to other weekdays.
+  Future<void> _copyDay() async {
+    if (scheduleStore.forWeekday(_weekday).isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This day has nothing to copy.'),
+        ),
+      );
+      return;
+    }
+
+    final choice = await showDialog<CopyDayChoice>(
+      context: context,
+      builder: (_) => CopyDayDialog(fromWeekday: _weekday),
+    );
+
+    if (!mounted || choice == null) return;
+
+    scheduleStore.copyDay(
+      from: _weekday,
+      to: choice.days,
+      replace: choice.replace,
+    );
+
+    final names = choice.days
+        .map((d) => _shortDays[d - 1])
+        .join(', ');
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Copied to $names.')),
+    );
   }
 
   @override
@@ -76,6 +124,11 @@ class _SchedulePageState extends State<SchedulePage> {
       appBar: AppBar(
         title: const Text('My Schedule'),
         actions: [
+          IconButton(
+            tooltip: 'Copy this day to other days',
+            icon: const Icon(Icons.copy_all),
+            onPressed: _copyDay,
+          ),
           if (widget.onSettingsPressed != null)
             IconButton(
               tooltip: 'Settings',
@@ -104,7 +157,9 @@ class _SchedulePageState extends State<SchedulePage> {
                         child: ChoiceChip(
                           label: Text(_shortDays[day - 1]),
                           selected: _weekday == day,
-                          onSelected: (_) => setState(() => _weekday = day),
+                          onSelected: (_) {
+                            setState(() => _weekday = day);
+                          },
                         ),
                       ),
                   ],
@@ -133,16 +188,20 @@ class _SchedulePageState extends State<SchedulePage> {
                           ),
                         ),
                         const SizedBox(height: 16),
+
                         if (items.isEmpty)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 48),
                             child: Center(
                               child: Text(
                                 'Nothing scheduled for this day.',
-                                style: TextStyle(color: AppColors.textMuted),
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                ),
                               ),
                             ),
                           ),
+
                         for (final activity in items) ...[
                           _ScheduleTile(
                             activity: activity,
@@ -191,7 +250,10 @@ class _ScheduleTile extends StatelessWidget {
         child: IntrinsicHeight(
           child: Row(
             children: [
-              Container(width: 6, color: activity.category.color),
+              Container(
+                width: 6,
+                color: activity.category.color,
+              ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -201,7 +263,10 @@ class _ScheduleTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(activity.title, style: textTheme.titleMedium),
+                      Text(
+                        activity.title,
+                        style: textTheme.titleMedium,
+                      ),
                       const SizedBox(height: 4),
                       Text(
                         '${formatMinutes(activity.startMinutes)} - ${formatMinutes(activity.endMinutes)}  •  ${activity.category.label}',
