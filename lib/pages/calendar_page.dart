@@ -31,10 +31,16 @@ const _fullWeekdays = [
   'Sunday',
 ];
 
+enum _CalendarView { month, week, day }
+
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// The Monday of the week that contains [d].
+DateTime _weekStart(DateTime d) =>
+    DateTime(d.year, d.month, d.day - (d.weekday - 1));
 
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key, this.onSettingsPressed});
@@ -47,7 +53,8 @@ class CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
-  // The first day of the month being shown.
+  _CalendarView _view = _CalendarView.month;
+  // The first day of the month being shown in the month view.
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   // The date the person tapped (starts on today).
   DateTime _selected = _dateOnly(DateTime.now());
@@ -60,23 +67,48 @@ class _CalendarPageState extends State<CalendarPage> {
     );
   }
 
-  void _changeMonth(int delta) {
+  /// Selects a date and keeps the month grid on that date's month.
+  void _select(DateTime date) {
     setState(() {
-      _month = DateTime(_month.year, _month.month + delta);
+      _selected = _dateOnly(date);
+      _month = DateTime(date.year, date.month);
     });
   }
 
-  void _goToToday() {
-    final now = DateTime.now();
-    setState(() {
-      _month = DateTime(now.year, now.month);
-      _selected = _dateOnly(now);
-    });
+  void _openDay(DateTime date) {
+    _select(date);
+    setState(() => _view = _CalendarView.day);
   }
 
-  /// Adds a one-time activity for the selected date only.
-  Future<void> _addActivity() async {
-    final date = _selected;
+  /// Moves back (-1) or forward (+1) by a month, week or day.
+  void _move(int delta) {
+    if (_view == _CalendarView.month) {
+      setState(() {
+        _month = DateTime(_month.year, _month.month + delta);
+      });
+    } else if (_view == _CalendarView.week) {
+      _select(
+        DateTime(_selected.year, _selected.month, _selected.day + 7 * delta),
+      );
+    } else {
+      _select(DateTime(_selected.year, _selected.month, _selected.day + delta));
+    }
+  }
+
+  String _headerTitle() {
+    if (_view == _CalendarView.month) {
+      return '${_months[_month.month - 1]} ${_month.year}';
+    }
+    if (_view == _CalendarView.week) {
+      final start = _weekStart(_selected);
+      final end = DateTime(start.year, start.month, start.day + 6);
+      return '${_dateText(start)} - ${_dateText(end)} ${end.year}';
+    }
+    return '${_fullWeekdays[_selected.weekday - 1]}, ${_dateText(_selected)} ${_selected.year}';
+  }
+
+  /// Adds a one-time activity for one date only.
+  Future<void> _addActivity(DateTime date) async {
     final result = await showDialog<Activity>(
       context: context,
       builder: (_) => const ActivityEditorDialog(),
@@ -87,9 +119,8 @@ class _CalendarPageState extends State<CalendarPage> {
     _showMessage('Added for ${_dateText(date)} only.');
   }
 
-  /// Changes an activity for the selected date only.
-  Future<void> _editActivity(Activity activity) async {
-    final date = _selected;
+  /// Changes an activity for one date only.
+  Future<void> _editActivity(DateTime date, Activity activity) async {
     final result = await showDialog<Activity>(
       context: context,
       builder: (_) => ActivityEditorDialog(existing: activity),
@@ -100,9 +131,8 @@ class _CalendarPageState extends State<CalendarPage> {
     _showMessage('Changed for ${_dateText(date)} only.');
   }
 
-  /// Removes an activity from the selected date only.
-  Future<void> _deleteActivity(Activity activity) async {
-    final date = _selected;
+  /// Removes an activity from one date only.
+  Future<void> _deleteActivity(DateTime date, Activity activity) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -137,7 +167,10 @@ class _CalendarPageState extends State<CalendarPage> {
       appBar: AppBar(
         title: const Text('Calendar'),
         actions: [
-          TextButton(onPressed: _goToToday, child: const Text('Today')),
+          TextButton(
+            onPressed: () => _select(DateTime.now()),
+            child: const Text('Today'),
+          ),
           if (widget.onSettingsPressed != null)
             IconButton(
               tooltip: 'Settings',
@@ -149,112 +182,196 @@ class _CalendarPageState extends State<CalendarPage> {
       body: ListenableBuilder(
         listenable: scheduleStore,
         builder: (context, _) {
-          final activities = scheduleStore.forDate(_selected);
-
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                 children: [
+                  Center(
+                    child: SegmentedButton<_CalendarView>(
+                      segments: const [
+                        ButtonSegment(
+                          value: _CalendarView.month,
+                          label: Text('Month'),
+                        ),
+                        ButtonSegment(
+                          value: _CalendarView.week,
+                          label: Text('Week'),
+                        ),
+                        ButtonSegment(
+                          value: _CalendarView.day,
+                          label: Text('Day'),
+                        ),
+                      ],
+                      selected: {_view},
+                      onSelectionChanged: (choice) =>
+                          setState(() => _view = choice.first),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       IconButton(
-                        tooltip: 'Previous month',
+                        tooltip: 'Previous',
                         icon: const Icon(Icons.chevron_left),
-                        onPressed: () => _changeMonth(-1),
+                        onPressed: () => _move(-1),
                       ),
                       Expanded(
                         child: Text(
-                          '${_months[_month.month - 1]} ${_month.year}',
+                          _headerTitle(),
                           textAlign: TextAlign.center,
-                          style: textTheme.titleLarge,
+                          style: _view == _CalendarView.month
+                              ? textTheme.titleLarge
+                              : textTheme.titleMedium,
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Next month',
+                        tooltip: 'Next',
                         icon: const Icon(Icons.chevron_right),
-                        onPressed: () => _changeMonth(1),
+                        onPressed: () => _move(1),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      for (final d in _weekdayLetters)
-                        Expanded(
-                          child: Center(
-                            child: Text(
-                              d,
-                              style: textTheme.labelMedium?.copyWith(
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  _buildGrid(),
-                  const SizedBox(height: 24),
-                  Text(
-                    '${_fullWeekdays[_selected.weekday - 1]}, ${_dateText(_selected)}',
-                    style: textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    activities.length == 1
-                        ? '1 activity'
-                        : '${activities.length} activities',
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                  if (scheduleStore.hasOverrides(_selected))
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        icon: const Icon(Icons.restart_alt),
-                        label: const Text('Reset to the weekly schedule'),
-                        onPressed: () {
-                          scheduleStore.resetDate(_selected);
-                          _showMessage(
-                            'Weekly schedule restored for ${_dateText(_selected)}.',
-                          );
-                        },
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  if (activities.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: Text(
-                          'Nothing scheduled for this date.',
-                          style: TextStyle(color: AppColors.textMuted),
-                        ),
-                      ),
-                    ),
-                  for (final activity in activities) ...[
-                    _CalendarTile(
-                      activity: activity,
-                      onEdit: () => _editActivity(activity),
-                      onDelete: () => _deleteActivity(activity),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
+                  ..._viewChildren(textTheme),
                 ],
               ),
             ),
           );
         },
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addActivity,
-        icon: const Icon(Icons.add),
-        label: const Text('Add activity'),
-      ),
+      // In the week view every day has its own + button instead.
+      floatingActionButton: _view == _CalendarView.week
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _addActivity(_selected),
+              icon: const Icon(Icons.add),
+              label: const Text('Add activity'),
+            ),
     );
+  }
+
+  /// The part of the page that changes with the Month / Week / Day choice.
+  List<Widget> _viewChildren(TextTheme textTheme) {
+    if (_view == _CalendarView.month) {
+      return [
+        Row(
+          children: [
+            for (final d in _weekdayLetters)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    d,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _buildGrid(),
+        const SizedBox(height: 24),
+        ..._dayChildren(_selected, textTheme),
+      ];
+    }
+
+    if (_view == _CalendarView.week) {
+      final start = _weekStart(_selected);
+      return [
+        for (var i = 0; i < 7; i++)
+          ..._dayChildren(
+            DateTime(start.year, start.month, start.day + i),
+            textTheme,
+            compact: true,
+          ),
+      ];
+    }
+
+    return _dayChildren(_selected, textTheme);
+  }
+
+  /// A heading and the activity cards for one date.
+  /// [compact] is the smaller version used for each day of the week view.
+  List<Widget> _dayChildren(
+    DateTime date,
+    TextTheme textTheme, {
+    bool compact = false,
+  }) {
+    final activities = scheduleStore.forDate(date);
+    final isToday = _sameDay(date, DateTime.now());
+    final heading = compact
+        ? '${_weekdayLetters[date.weekday - 1]}, ${_dateText(date)}'
+        : '${_fullWeekdays[date.weekday - 1]}, ${_dateText(date)}';
+    final headingStyle = compact ? textTheme.titleMedium : textTheme.titleLarge;
+
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: compact ? () => _openDay(date) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  heading,
+                  style: headingStyle?.copyWith(
+                    color: compact && isToday ? AppColors.primarySoft : null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (compact)
+            IconButton(
+              tooltip: 'Add activity on this date',
+              icon: const Icon(Icons.add),
+              onPressed: () => _addActivity(date),
+            ),
+        ],
+      ),
+      if (!compact)
+        Text(
+          activities.length == 1
+              ? '1 activity'
+              : '${activities.length} activities',
+          style: textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+        ),
+      if (scheduleStore.hasOverrides(date))
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Reset to the weekly schedule'),
+            onPressed: () {
+              scheduleStore.resetDate(date);
+              _showMessage('Weekly schedule restored for ${_dateText(date)}.');
+            },
+          ),
+        ),
+      SizedBox(height: compact ? 4 : 16),
+      if (activities.isEmpty)
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: compact ? 8 : 32),
+          child: Center(
+            child: Text(
+              'Nothing scheduled for this date.',
+              style: const TextStyle(color: AppColors.textMuted),
+            ),
+          ),
+        ),
+      for (final activity in activities) ...[
+        _CalendarTile(
+          activity: activity,
+          onEdit: () => _editActivity(date, activity),
+          onDelete: () => _deleteActivity(date, activity),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (compact) const SizedBox(height: 12),
+    ];
   }
 
   /// The month grid: a row of 7 cells for each week.
@@ -300,7 +417,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => setState(() => _selected = date),
+      onTap: () => _select(date),
       child: SizedBox(
         height: 56,
         child: Column(
