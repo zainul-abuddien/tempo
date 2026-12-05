@@ -129,6 +129,19 @@ class ScheduleStore extends ChangeNotifier {
   // Weekly activities edited on a particular date.
   final Map<String, Activity> _edited = {};
 
+  // Master reminder switch. Enabled by default.
+  bool _remindersEnabled = true;
+
+  /// The master switch for all reminders.
+  bool get remindersEnabled => _remindersEnabled;
+
+  /// Changes the master reminder switch.
+  void setRemindersEnabled(bool value) {
+    _remindersEnabled = value;
+    notifyListeners();
+  }
+
+  /// Converts a date into YYYY-MM-DD format.
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
@@ -325,6 +338,7 @@ class ScheduleStore extends ChangeNotifier {
         'statuses': {
           for (final e in _statuses.entries) e.key: e.value.name,
         },
+        'remindersEnabled': _remindersEnabled,
         'hidden': _hidden.toList(),
         'edited': {
           for (final e in _edited.entries) e.key: e.value.toJson(),
@@ -361,6 +375,10 @@ class ScheduleStore extends ChangeNotifier {
       if (text == null) return;
 
       final data = jsonDecode(text) as Map<String, dynamic>;
+
+      // Restore the master reminder setting.
+      // Older saved data defaults to enabled.
+      _remindersEnabled = data['remindersEnabled'] as bool? ?? true;
 
       _weekly.clear();
 

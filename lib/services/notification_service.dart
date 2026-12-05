@@ -13,7 +13,7 @@ const _channelName = 'Activity reminders';
 /// The id of the Snooze button on a notification.
 const _snoozeActionId = 'snooze';
 
-/// TEMPORARY: 1 minute so snooze is easy to test. Change to 10 later.
+/// How long the Snooze button delays a reminder, in minutes.
 const _snoozeMinutes = 10;
 
 /// Snoozed reminders use ids from here up, so rescheduling the timetable
@@ -68,6 +68,19 @@ Future<void> handleNotificationAction(NotificationResponse response) async {
   );
 }
 
+/// One reminder that is planned to fire.
+class PlannedReminder {
+  const PlannedReminder({
+    required this.fireAt,
+    required this.activity,
+    required this.minutesBefore,
+  });
+
+  final tz.TZDateTime fireAt;
+  final Activity activity;
+  final int minutesBefore;
+}
+
 /// Everything about notifications lives here, so the rest of the app
 /// only calls simple methods like rescheduleAll().
 class NotificationService {
@@ -106,6 +119,9 @@ class NotificationService {
   bool get _supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  /// Can this device show Tempo's reminders at all?
+  bool get supported => _supported;
+
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -134,6 +150,13 @@ class NotificationService {
     await init();
     final granted = await _android?.requestNotificationsPermission();
     return granted ?? false;
+  }
+
+  /// Is Tempo currently allowed to show notifications?
+  Future<bool> notificationsAllowed() async {
+    if (!_supported) return false;
+    await init();
+    return await _android?.areNotificationsEnabled() ?? false;
   }
 
   /// Can Tempo set reminders for exact times? (Android 14+ needs the
@@ -200,6 +223,44 @@ class NotificationService {
     );
   }
 
+  /// Every reminder that should fire in the next [days] days, soonest first.
+  /// Empty if reminders are switched off. Both the scheduler and the
+  /// Reminders page use this, so they always agree.
+  List<PlannedReminder> plan(ScheduleStore store, {int days = _daysAhead}) {
+    if (!_supported || !store.remindersEnabled) return const [];
+
+    final now = tz.TZDateTime.now(tz.local);
+    final result = <PlannedReminder>[];
+
+    for (var dayOffset = 0; dayOffset < days; dayOffset++) {
+      final day = DateTime(now.year, now.month, now.day + dayOffset);
+      final midnight = tz.TZDateTime(tz.local, day.year, day.month, day.day);
+
+      for (final activity in store.forDate(day)) {
+        // Nothing to remind about if it is already done.
+        if (activity.status == ActivityStatus.completed) continue;
+
+        for (final minutesBefore in activity.reminders) {
+          final fireAt = midnight.add(
+            Duration(minutes: activity.startMinutes - minutesBefore),
+          );
+          if (fireAt.isAfter(now)) {
+            result.add(
+              PlannedReminder(
+                fireAt: fireAt,
+                activity: activity,
+                minutesBefore: minutesBefore,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    result.sort((a, b) => a.fireAt.compareTo(b.fireAt));
+    return result;
+  }
+
   // Changes can arrive quickly one after another. Only one rescheduling
   // runs at a time; if more changes arrive meanwhile, it runs once more.
   bool _rescheduling = false;
@@ -237,38 +298,23 @@ class NotificationService {
       }
     }
 
+    // Empty when the master switch is off.
+    final planned = plan(store);
     final mode = await _scheduleMode();
-    final now = tz.TZDateTime.now(tz.local);
-    var scheduled = 0;
+    var id = 0;
 
-    for (var dayOffset = 0; dayOffset < _daysAhead; dayOffset++) {
-      final day = DateTime(now.year, now.month, now.day + dayOffset);
-      final midnight = tz.TZDateTime(tz.local, day.year, day.month, day.day);
-
-      for (final activity in store.forDate(day)) {
-        // Nothing to remind about if it is already done.
-        if (activity.status == ActivityStatus.completed) continue;
-
-        for (final minutesBefore in activity.reminders) {
-          final fireAt = midnight.add(
-            Duration(minutes: activity.startMinutes - minutesBefore),
-          );
-          if (!fireAt.isAfter(now)) continue;
-          if (scheduled >= _maxScheduled) return;
-
-          scheduled++;
-          final body = _body(activity, minutesBefore);
-          await _plugin.zonedSchedule(
-            id: scheduled,
-            title: activity.title,
-            body: body,
-            scheduledDate: fireAt,
-            notificationDetails: _details,
-            androidScheduleMode: mode,
-            payload: jsonEncode({'title': activity.title, 'body': body}),
-          );
-        }
-      }
+    for (final item in planned.take(_maxScheduled)) {
+      id++;
+      final body = _body(item.activity, item.minutesBefore);
+      await _plugin.zonedSchedule(
+        id: id,
+        title: item.activity.title,
+        body: body,
+        scheduledDate: item.fireAt,
+        notificationDetails: _details,
+        androidScheduleMode: mode,
+        payload: jsonEncode({'title': item.activity.title, 'body': body}),
+      );
     }
   }
 
