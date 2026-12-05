@@ -141,6 +141,17 @@ class ScheduleStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Deletes every activity, one-time activity, done-mark and per-date edit.
+  /// The reminders on/off switch is kept.
+  void clearAll() {
+    _weekly.clear();
+    _oneTime.clear();
+    _statuses.clear();
+    _hidden.clear();
+    _edited.clear();
+    notifyListeners();
+  }
+
   /// Converts a date into YYYY-MM-DD format.
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

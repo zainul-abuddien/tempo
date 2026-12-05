@@ -5,6 +5,7 @@ import 'theme/app_theme.dart';
 import 'pages/calendar_page.dart';
 import 'pages/reminders_page.dart';
 import 'pages/analytics_page.dart';
+import 'pages/settings_page.dart';
 /// One entry in the navigation (sidebar or bottom bar).
 class NavItem {
   const NavItem(this.label, this.icon, this.selectedIcon);
@@ -42,7 +43,7 @@ class _AppShellState extends State<AppShell> {
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PlaceholderPage(item: navItems[5]),
+              builder: (_) => const SettingsPage(),
       ),
     );
   }
@@ -64,6 +65,9 @@ class _AppShellState extends State<AppShell> {
     }
         if (index == 4) {
       return AnalyticsPage(onSettingsPressed: onSettingsPressed);
+    }
+        if (index == 5) {
+      return const SettingsPage();
     }
     return PlaceholderPage(
       item: navItems[index],
