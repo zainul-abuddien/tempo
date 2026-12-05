@@ -6,10 +6,13 @@ plugins {
 
 android {
     namespace = "com.example.tempo"
-    compileSdk = flutter.compileSdkVersion
+    // Added: the notification package needs compileSdk 37 or higher.
+    compileSdk = maxOf(37, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Added: lets scheduled notifications work on older Android versions.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -27,6 +30,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Added: required together with desugaring.
+        multiDexEnabled = true
     }
 
     buildTypes {
@@ -42,6 +47,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+// Added: the library that provides the desugaring.
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 flutter {
