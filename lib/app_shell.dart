@@ -4,6 +4,7 @@ import 'pages/schedule_page.dart';
 import 'theme/app_theme.dart';
 import 'pages/calendar_page.dart';
 import 'pages/reminders_page.dart';
+import 'pages/analytics_page.dart';
 /// One entry in the navigation (sidebar or bottom bar).
 class NavItem {
   const NavItem(this.label, this.icon, this.selectedIcon);
@@ -60,6 +61,9 @@ class _AppShellState extends State<AppShell> {
     }
         if (index == 3) {
       return RemindersPage(onSettingsPressed: onSettingsPressed);
+    }
+        if (index == 4) {
+      return AnalyticsPage(onSettingsPressed: onSettingsPressed);
     }
     return PlaceholderPage(
       item: navItems[index],
