@@ -238,7 +238,7 @@ class NotificationService {
 
       for (final activity in store.forDate(day)) {
         // Nothing to remind about if it is already done.
-        if (activity.status == ActivityStatus.completed) continue;
+        if (activity.status == ActivityStatus.pending) continue;
 
         for (final minutesBefore in activity.reminders) {
           final fireAt = midnight.add(

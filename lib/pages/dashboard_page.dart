@@ -40,6 +40,8 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
+  /// Done <-> not done. Tapping the circle on a missed activity also
+  /// marks it done.
   void _toggle(DateTime date, Activity activity) {
     scheduleStore.setStatus(
       date,
@@ -47,6 +49,28 @@ class _DashboardPageState extends State<DashboardPage> {
       activity.status == ActivityStatus.completed
           ? ActivityStatus.pending
           : ActivityStatus.completed,
+    );
+  }
+
+  void _setStatus(DateTime date, Activity activity, ActivityStatus status) {
+    scheduleStore.setStatus(date, activity.id, status);
+  }
+
+  /// Changes an activity for today only (for example, a new time).
+  Future<void> _editForToday(DateTime date, Activity activity) async {
+    final result = await showDialog<Activity>(
+      context: context,
+      builder: (_) => ActivityEditorDialog(existing: activity),
+    );
+    if (result == null) return;
+    scheduleStore.editForDate(date, result);
+    // A rescheduled activity gets a fresh start.
+    if (activity.status == ActivityStatus.missed) {
+      scheduleStore.setStatus(date, result.id, ActivityStatus.pending);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Changed for today only.')),
     );
   }
 
@@ -96,10 +120,18 @@ class _DashboardPageState extends State<DashboardPage> {
     final dateText =
         '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}';
 
+    /// Not done, and the time has already passed.
+    bool isOverdue(Activity a) =>
+        a.status == ActivityStatus.pending && a.endMinutes <= nowMinutes;
+
     final activities = scheduleStore.forDate(now);
     final total = activities.length;
     final done = activities
         .where((a) => a.status == ActivityStatus.completed)
+        .length;
+    // Marked as missed, or overdue without being ticked.
+    final missed = activities
+        .where((a) => a.status == ActivityStatus.missed || isOverdue(a))
         .length;
     final progress = total == 0 ? 0.0 : done / total;
 
@@ -126,7 +158,12 @@ class _DashboardPageState extends State<DashboardPage> {
               style: textTheme.bodyLarge?.copyWith(color: AppColors.textMuted),
             ),
             const SizedBox(height: 16),
-            _ProgressCard(progress: progress, done: done, total: total),
+            _ProgressCard(
+              progress: progress,
+              done: done,
+              total: total,
+              missed: missed,
+            ),
             const SizedBox(height: 12),
             _UpNextCard(activity: upNext),
             const SizedBox(height: 24),
@@ -145,7 +182,13 @@ class _DashboardPageState extends State<DashboardPage> {
             for (final activity in activities) ...[
               _ActivityTile(
                 activity: activity,
+                isOverdue: isOverdue(activity),
                 onToggle: () => _toggle(now, activity),
+                onMissed: () =>
+                    _setStatus(now, activity, ActivityStatus.missed),
+                onClear: () =>
+                    _setStatus(now, activity, ActivityStatus.pending),
+                onEdit: () => _editForToday(now, activity),
               ),
               const SizedBox(height: 10),
             ],
@@ -161,11 +204,13 @@ class _ProgressCard extends StatelessWidget {
     required this.progress,
     required this.done,
     required this.total,
+    required this.missed,
   });
 
   final double progress;
   final int done;
   final int total;
+  final int missed;
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +245,9 @@ class _ProgressCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(
-              '$done of $total activities completed',
+              missed > 0
+                  ? '$done of $total completed  •  $missed missed'
+                  : '$done of $total activities completed',
               style: textTheme.bodyMedium?.copyWith(
                 color: AppColors.textMuted,
               ),
@@ -279,15 +326,38 @@ class _UpNextCard extends StatelessWidget {
 }
 
 class _ActivityTile extends StatelessWidget {
-  const _ActivityTile({required this.activity, required this.onToggle});
+  const _ActivityTile({
+    required this.activity,
+    required this.isOverdue,
+    required this.onToggle,
+    required this.onMissed,
+    required this.onClear,
+    required this.onEdit,
+  });
 
   final Activity activity;
+  final bool isOverdue;
   final VoidCallback onToggle;
+  final VoidCallback onMissed;
+  final VoidCallback onClear;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final isDone = activity.status == ActivityStatus.completed;
+    final isMissed = activity.status == ActivityStatus.missed;
+
+    // A small label under the time, only when something needs saying.
+    String? label;
+    Color? labelColor;
+    if (isMissed) {
+      label = 'Missed';
+      labelColor = AppColors.danger;
+    } else if (isOverdue) {
+      label = 'Overdue';
+      labelColor = AppColors.warning;
+    }
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -307,7 +377,7 @@ class _ActivityTile extends StatelessWidget {
                     Text(
                       activity.title,
                       style: textTheme.titleMedium?.copyWith(
-                        color: isDone
+                        color: isDone || isMissed
                             ? AppColors.textMuted
                             : AppColors.textPrimary,
                         decoration: isDone ? TextDecoration.lineThrough : null,
@@ -320,6 +390,17 @@ class _ActivityTile extends StatelessWidget {
                         color: AppColors.textMuted,
                       ),
                     ),
+                    if (label != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          label,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: labelColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -327,12 +408,43 @@ class _ActivityTile extends StatelessWidget {
             IconButton(
               tooltip: isDone ? 'Mark as not done' : 'Mark as done',
               icon: Icon(
-                isDone ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: isDone ? AppColors.success : AppColors.textMuted,
+                isDone
+                    ? Icons.check_circle
+                    : isMissed
+                        ? Icons.cancel
+                        : Icons.radio_button_unchecked,
+                color: isDone
+                    ? AppColors.success
+                    : isMissed
+                        ? AppColors.danger
+                        : AppColors.textMuted,
               ),
               onPressed: onToggle,
             ),
-            const SizedBox(width: 4),
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (choice) {
+                if (choice == 'missed') onMissed();
+                if (choice == 'edit') onEdit();
+                if (choice == 'clear') onClear();
+              },
+              itemBuilder: (_) => [
+                if (!isMissed)
+                  const PopupMenuItem(
+                    value: 'missed',
+                    child: Text('Mark as missed'),
+                  ),
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: Text('Edit for today'),
+                ),
+                if (activity.status != ActivityStatus.pending)
+                  const PopupMenuItem(
+                    value: 'clear',
+                    child: Text('Clear status'),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
