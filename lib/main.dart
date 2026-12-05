@@ -9,6 +9,13 @@ Future<void> main() async {
   // Load the saved timetable before the first screen is drawn.
   await scheduleStore.load();
   await NotificationService.instance.init();
+
+  // Schedule reminders now, and again after every change to the timetable.
+  NotificationService.instance.rescheduleAll(scheduleStore);
+  scheduleStore.addListener(
+    () => NotificationService.instance.rescheduleAll(scheduleStore),
+  );
+
   runApp(const TempoApp());
 }
 

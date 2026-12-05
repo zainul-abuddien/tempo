@@ -286,6 +286,7 @@ class ScheduleStore extends ChangeNotifier {
             category: a.category,
             startMinutes: a.startMinutes,
             endMinutes: a.endMinutes,
+            reminders: a.reminders,
           ),
         );
       }

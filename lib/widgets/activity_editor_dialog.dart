@@ -19,6 +19,7 @@ class _ActivityEditorDialogState extends State<ActivityEditorDialog> {
   late ActivityCategory _category;
   late int _start;
   late int _end;
+  late final Set<int> _reminders;
   String? _error;
 
   @override
@@ -29,6 +30,8 @@ class _ActivityEditorDialogState extends State<ActivityEditorDialog> {
     _category = e?.category ?? ActivityCategory.general;
     _start = e?.startMinutes ?? 9 * 60;
     _end = e?.endMinutes ?? 10 * 60;
+    // New activities start with "15 min before" and "At start".
+    _reminders = {...(e?.reminders ?? const [15, 0])};
   }
 
   @override
@@ -65,6 +68,7 @@ class _ActivityEditorDialogState extends State<ActivityEditorDialog> {
       setState(() => _error = 'End time must be after the start time.');
       return;
     }
+    final reminders = _reminders.toList()..sort();
     Navigator.of(context).pop(
       Activity(
         id: widget.existing?.id ??
@@ -73,6 +77,7 @@ class _ActivityEditorDialogState extends State<ActivityEditorDialog> {
         category: _category,
         startMinutes: _start,
         endMinutes: _end,
+        reminders: reminders,
       ),
     );
   }
@@ -129,6 +134,30 @@ class _ActivityEditorDialogState extends State<ActivityEditorDialog> {
                 label: Text('Ends at ${formatMinutes(_end)}'),
                 onPressed: () => _pickTime(isStart: false),
               ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Reminders',
+              style: TextStyle(color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final minutes in reminderChoices)
+                  FilterChip(
+                    label: Text(reminderLabel(minutes)),
+                    selected: _reminders.contains(minutes),
+                    onSelected: (picked) => setState(() {
+                      if (picked) {
+                        _reminders.add(minutes);
+                      } else {
+                        _reminders.remove(minutes);
+                      }
+                    }),
+                  ),
+              ],
             ),
             if (error != null)
               Padding(
