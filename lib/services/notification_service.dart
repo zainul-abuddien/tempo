@@ -1,9 +1,72 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../data/schedule_store.dart';
 import '../models/activity.dart';
+
+const _channelId = 'tempo_reminders';
+const _channelName = 'Activity reminders';
+
+/// The id of the Snooze button on a notification.
+const _snoozeActionId = 'snooze';
+
+/// TEMPORARY: 1 minute so snooze is easy to test. Change to 10 later.
+const _snoozeMinutes = 10;
+
+/// Snoozed reminders use ids from here up, so rescheduling the timetable
+/// never cancels them.
+const _snoozeIdStart = 900000;
+
+/// Handles a tap on a notification button. It is a top-level function so
+/// Android can run it even when Tempo is completely closed.
+@pragma('vm:entry-point')
+void notificationActionBackground(NotificationResponse response) {
+  handleNotificationAction(response);
+}
+
+Future<void> handleNotificationAction(NotificationResponse response) async {
+  if (response.actionId != _snoozeActionId) return;
+
+  // This may run on its own, so everything is set up again here.
+  tz_data.initializeTimeZones();
+  tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+  final plugin = FlutterLocalNotificationsPlugin();
+  const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await plugin.initialize(
+    settings: const InitializationSettings(android: android),
+  );
+
+  // The original title and text travel inside the notification's payload.
+  var title = 'Tempo';
+  var body = '';
+  try {
+    final data = jsonDecode(response.payload ?? '{}') as Map<String, dynamic>;
+    title = data['title'] as String? ?? title;
+    body = data['body'] as String? ?? body;
+  } catch (_) {}
+
+  final androidImpl = plugin.resolvePlatformSpecificImplementation<
+      AndroidFlutterLocalNotificationsPlugin>();
+  final exact = await androidImpl?.canScheduleExactNotifications() ?? false;
+  final when = tz.TZDateTime.now(tz.local).add(
+    const Duration(minutes: _snoozeMinutes),
+  );
+
+  await plugin.zonedSchedule(
+    id: _snoozeIdStart + DateTime.now().millisecondsSinceEpoch % 90000,
+    title: title,
+    body: 'Snoozed: $body',
+    scheduledDate: when,
+    notificationDetails: NotificationService._details,
+    androidScheduleMode: exact
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle,
+    payload: jsonEncode({'title': title, 'body': body}),
+  );
+}
 
 /// Everything about notifications lives here, so the rest of the app
 /// only calls simple methods like rescheduleAll().
@@ -15,9 +78,6 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _ready = false;
-
-  static const _channelId = 'tempo_reminders';
-  static const _channelName = 'Activity reminders';
 
   /// How many days ahead reminders are scheduled.
   static const _daysAhead = 7;
@@ -32,6 +92,12 @@ class NotificationService {
       channelDescription: 'Reminders for your timetable activities',
       importance: Importance.max,
       priority: Priority.high,
+      actions: <AndroidNotificationAction>[
+        AndroidNotificationAction(
+          _snoozeActionId,
+          'Snooze $_snoozeMinutes min',
+        ),
+      ],
     ),
   );
 
@@ -54,6 +120,9 @@ class NotificationService {
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     await _plugin.initialize(
       settings: const InitializationSettings(android: android),
+      onDidReceiveNotificationResponse: handleNotificationAction,
+      onDidReceiveBackgroundNotificationResponse:
+          notificationActionBackground,
     );
     _ready = true;
   }
@@ -104,6 +173,10 @@ class NotificationService {
       title: 'Tempo test',
       body: 'Notifications are working.',
       notificationDetails: _details,
+      payload: jsonEncode({
+        'title': 'Tempo test',
+        'body': 'Notifications are working.',
+      }),
     );
   }
 
@@ -120,6 +193,10 @@ class NotificationService {
       scheduledDate: when,
       notificationDetails: _details,
       androidScheduleMode: await _scheduleMode(),
+      payload: jsonEncode({
+        'title': 'Tempo test',
+        'body': 'This reminder was scheduled one minute ago.',
+      }),
     );
   }
 
@@ -128,8 +205,8 @@ class NotificationService {
   bool _rescheduling = false;
   bool _rescheduleAgain = false;
 
-  /// Cancels every scheduled reminder and schedules them again from the
-  /// current timetable.
+  /// Cancels the timetable reminders and schedules them again from the
+  /// current timetable. Snoozed reminders are left alone.
   Future<void> rescheduleAll(ScheduleStore store) async {
     if (!_supported) return;
     if (_rescheduling) {
@@ -151,7 +228,14 @@ class NotificationService {
 
   Future<void> _scheduleNextDays(ScheduleStore store) async {
     await init();
-    await _plugin.cancelAll();
+
+    // Cancel only the timetable reminders, not snoozed ones.
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.id < _snoozeIdStart) {
+        await _plugin.cancel(id: request.id);
+      }
+    }
 
     final mode = await _scheduleMode();
     final now = tz.TZDateTime.now(tz.local);
@@ -173,13 +257,15 @@ class NotificationService {
           if (scheduled >= _maxScheduled) return;
 
           scheduled++;
+          final body = _body(activity, minutesBefore);
           await _plugin.zonedSchedule(
             id: scheduled,
             title: activity.title,
-            body: _body(activity, minutesBefore),
+            body: body,
             scheduledDate: fireAt,
             notificationDetails: _details,
             androidScheduleMode: mode,
+            payload: jsonEncode({'title': activity.title, 'body': body}),
           );
         }
       }
