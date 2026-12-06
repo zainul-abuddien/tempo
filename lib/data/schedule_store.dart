@@ -320,6 +320,179 @@ class ScheduleStore extends ChangeNotifier {
   }
 
   // --------------------------------------------------
+  // CLOUD SYNC EXPORT AND IMPORT
+  // --------------------------------------------------
+
+  Map<String, dynamic> _activityRow(
+    String userId,
+    Activity a, {
+    int? weekday,
+    String? onDate,
+  }) =>
+      {
+        'user_id': userId,
+        'id': a.id,
+        'title': a.title,
+        'category': a.category.name,
+        'start_minutes': a.startMinutes,
+        'end_minutes': a.endMinutes,
+        'reminders': a.reminders,
+        'weekday': weekday,
+        'on_date': onDate,
+      };
+
+  ActivityCategory _categoryFrom(Object? name) {
+    return ActivityCategory.values.firstWhere(
+      (c) => c.name == name,
+      orElse: () => ActivityCategory.general,
+    );
+  }
+
+  /// Splits a key like "2026-12-03|activity-id" into [date, id].
+  List<String> _splitKey(String key) {
+    final i = key.indexOf('|');
+    return [key.substring(0, i), key.substring(i + 1)];
+  }
+
+  /// The whole timetable as rows for the cloud tables.
+  SyncRows exportRows(String userId) {
+    final activities = <Map<String, dynamic>>[];
+
+    for (final e in _weekly.entries) {
+      for (final a in e.value) {
+        activities.add(
+          _activityRow(userId, a, weekday: e.key),
+        );
+      }
+    }
+
+    for (final e in _oneTime.entries) {
+      for (final a in e.value) {
+        activities.add(
+          _activityRow(userId, a, onDate: e.key),
+        );
+      }
+    }
+
+    final overrides = <Map<String, dynamic>>[];
+
+    for (final key in _hidden) {
+      final p = _splitKey(key);
+
+      overrides.add({
+        'user_id': userId,
+        'on_date': p[0],
+        'activity_id': p[1],
+        'action': 'hidden',
+        'title': null,
+        'category': null,
+        'start_minutes': null,
+        'end_minutes': null,
+        'reminders': null,
+      });
+    }
+
+    for (final e in _edited.entries) {
+      // If an activity is both hidden and edited on a date, hidden wins.
+      if (_hidden.contains(e.key)) continue;
+
+      final p = _splitKey(e.key);
+      final a = e.value;
+
+      overrides.add({
+        'user_id': userId,
+        'on_date': p[0],
+        'activity_id': p[1],
+        'action': 'edited',
+        'title': a.title,
+        'category': a.category.name,
+        'start_minutes': a.startMinutes,
+        'end_minutes': a.endMinutes,
+        'reminders': a.reminders,
+      });
+    }
+
+    final completions = <Map<String, dynamic>>[];
+
+    for (final e in _statuses.entries) {
+      final p = _splitKey(e.key);
+
+      completions.add({
+        'user_id': userId,
+        'on_date': p[0],
+        'activity_id': p[1],
+        'status': e.value.name,
+      });
+    }
+
+    return SyncRows(
+      activities: activities,
+      overrides: overrides,
+      completions: completions,
+      remindersEnabled: _remindersEnabled,
+    );
+  }
+
+  /// Replaces everything on this device with rows from the cloud.
+  void importRows(SyncRows rows) {
+    _weekly.clear();
+    _oneTime.clear();
+    _statuses.clear();
+    _hidden.clear();
+    _edited.clear();
+
+    for (final r in rows.activities) {
+      final activity = Activity(
+        id: r['id'] as String,
+        title: r['title'] as String,
+        category: _categoryFrom(r['category']),
+        startMinutes: r['start_minutes'] as int,
+        endMinutes: r['end_minutes'] as int,
+        reminders:
+            (r['reminders'] as List<dynamic>?)?.cast<int>() ??
+                const <int>[],
+      );
+
+      final weekday = r['weekday'] as int?;
+      final onDate = r['on_date'] as String?;
+
+      if (weekday != null) {
+        _weekly.putIfAbsent(weekday, () => []).add(activity);
+      } else if (onDate != null) {
+        _oneTime.putIfAbsent(onDate, () => []).add(activity);
+      }
+    }
+
+    for (final r in rows.overrides) {
+      final key = '${r['on_date']}|${r['activity_id']}';
+
+      if (r['action'] == 'hidden') {
+        _hidden.add(key);
+      } else {
+        _edited[key] = Activity(
+          id: r['activity_id'] as String,
+          title: (r['title'] as String?) ?? '',
+          category: _categoryFrom(r['category']),
+          startMinutes: (r['start_minutes'] as int?) ?? 0,
+          endMinutes: (r['end_minutes'] as int?) ?? 60,
+          reminders:
+              (r['reminders'] as List<dynamic>?)?.cast<int>() ??
+                  const <int>[],
+        );
+      }
+    }
+
+    for (final r in rows.completions) {
+      _statuses['${r['on_date']}|${r['activity_id']}'] =
+          ActivityStatus.values.byName(r['status'] as String);
+    }
+
+    _remindersEnabled = rows.remindersEnabled;
+
+    notifyListeners();
+  }
+
+  // --------------------------------------------------
   // PERMANENT LOCAL STORAGE
   // --------------------------------------------------
 
@@ -442,3 +615,18 @@ class ScheduleStore extends ChangeNotifier {
 
 /// The one shared copy of the schedule used by all pages.
 final scheduleStore = ScheduleStore();
+
+/// The timetable in the shape of the cloud tables.
+class SyncRows {
+  SyncRows({
+    required this.activities,
+    required this.overrides,
+    required this.completions,
+    required this.remindersEnabled,
+  });
+
+  final List<Map<String, dynamic>> activities;
+  final List<Map<String, dynamic>> overrides;
+  final List<Map<String, dynamic>> completions;
+  final bool remindersEnabled;
+}
