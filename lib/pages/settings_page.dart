@@ -236,7 +236,7 @@ class _AccountCard extends StatelessWidget {
 // CLOUD SYNC
 // --------------------------------------------------
 
-/// Upload / Download buttons. Only shown when signed in.
+/// Sync status and manual buttons. Only shown when signed in.
 class _SyncCard extends StatefulWidget {
   const _SyncCard();
 
@@ -260,7 +260,7 @@ class _SyncCardState extends State<_SyncCard> {
     setState(() => _busy = true);
 
     try {
-      await SyncService.instance.upload(scheduleStore);
+      await SyncService.instance.uploadNow(scheduleStore);
 
       _message('Uploaded. The cloud now matches this device.');
     } catch (e) {
@@ -283,15 +283,11 @@ class _SyncCardState extends State<_SyncCard> {
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop(false);
-            },
+            onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop(true);
-            },
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Replace this device'),
           ),
         ],
@@ -303,7 +299,7 @@ class _SyncCardState extends State<_SyncCard> {
     setState(() => _busy = true);
 
     try {
-      await SyncService.instance.download(scheduleStore);
+      await SyncService.instance.downloadNow(scheduleStore);
 
       _message('Downloaded. This device now matches the cloud.');
     } catch (e) {
@@ -326,7 +322,6 @@ class _SyncCardState extends State<_SyncCard> {
     return StreamBuilder(
       stream: client.auth.onAuthStateChange,
       builder: (context, _) {
-        // Only show cloud sync when signed in.
         if (client.auth.currentUser == null) {
           return const SizedBox.shrink();
         }
@@ -347,12 +342,21 @@ class _SyncCardState extends State<_SyncCard> {
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
+                  ValueListenableBuilder<String>(
+                    valueListenable: SyncService.instance.status,
+                    builder: (context, text, _) => ListTile(
+                      leading: const Icon(Icons.sync),
+                      title: const Text('Tempo syncs automatically'),
+                      subtitle: Text(text),
+                    ),
+                  ),
+                  const Divider(height: 1),
                   ListTile(
                     enabled: !_busy,
                     leading: const Icon(
                       Icons.cloud_upload_outlined,
                     ),
-                    title: const Text('Upload to cloud'),
+                    title: const Text('Upload to cloud now'),
                     subtitle: const Text(
                       "Make the cloud copy match this device's timetable.",
                     ),
@@ -364,7 +368,7 @@ class _SyncCardState extends State<_SyncCard> {
                     leading: const Icon(
                       Icons.cloud_download_outlined,
                     ),
-                    title: const Text('Download from cloud'),
+                    title: const Text('Download from cloud now'),
                     subtitle: const Text(
                       'Replace this device with the cloud copy.',
                     ),

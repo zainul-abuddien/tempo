@@ -132,6 +132,11 @@ class ScheduleStore extends ChangeNotifier {
   // Master reminder switch. Enabled by default.
   bool _remindersEnabled = true;
 
+  /// True if there is at least one activity (weekly or one-time).
+  bool get hasData =>
+      _weekly.values.any((l) => l.isNotEmpty) ||
+      _oneTime.values.any((l) => l.isNotEmpty);
+
   /// The master switch for all reminders.
   bool get remindersEnabled => _remindersEnabled;
 
