@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import '../data/schedule_store.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
+import 'sign_in_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -57,15 +59,7 @@ class SettingsPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
             children: [
               _title(context, 'Account'),
-              const Card(
-                child: ListTile(
-                  leading: Icon(Icons.person_outline),
-                  title: Text('Not signed in'),
-                  subtitle: Text(
-                    'Sign-in and cloud sync are coming. For now your data is saved on this device only.',
-                  ),
-                ),
-              ),
+              const _AccountCard(),
               _title(context, 'Reminders'),
               Card(
                 child: ListenableBuilder(
@@ -136,6 +130,76 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Shows whether someone is signed in, and the sign in / sign out buttons.
+class _AccountCard extends StatelessWidget {
+  const _AccountCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final client = supabaseClient;
+
+    if (client == null) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.cloud_off_outlined),
+          title: Text('Cloud unavailable'),
+          subtitle: Text(
+            'Could not connect to the cloud. Tempo still works on this device.',
+          ),
+        ),
+      );
+    }
+
+    // Rebuilds by itself whenever someone signs in or out.
+    return StreamBuilder(
+      stream: client.auth.onAuthStateChange,
+      builder: (context, _) {
+        final user = client.auth.currentUser;
+
+        if (user == null) {
+          return Card(
+            child: ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Not signed in'),
+              subtitle: const Text(
+                'Sign in to keep your timetable in the cloud.',
+              ),
+              trailing: FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SignInPage(),
+                  ),
+                ),
+                child: const Text('Sign in'),
+              ),
+            ),
+          );
+        }
+
+        return Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.account_circle_outlined),
+                title: Text(user.email ?? 'Signed in'),
+                subtitle: const Text(
+                  'Signed in. Syncing your timetable comes in the next step.',
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign out'),
+                onTap: () => client.auth.signOut(),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
